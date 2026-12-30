@@ -18,8 +18,8 @@ clean all direct entries during PPE exit.
 Signed-off-by: dsanke <dsanke1997@gmail.com>
 ---
  drivers/net/ethernet/airoha/airoha_eth.h |   5 +
- drivers/net/ethernet/airoha/airoha_ppe.c | 229 +++++++++++++++++++++++++++++--
- 2 files changed, 221 insertions(+), 13 deletions(-)
+ drivers/net/ethernet/airoha/airoha_ppe.c | 254 +++++++++++++++++++++++++++++--
+ 2 files changed, 246 insertions(+), 13 deletions(-)
 
 --- a/drivers/net/ethernet/airoha/airoha_eth.h
 +++ b/drivers/net/ethernet/airoha/airoha_eth.h
@@ -247,7 +247,7 @@ Signed-off-by: dsanke <dsanke1997@gmail.com>
  }
  
  static int
-@@ -1908,6 +1982,117 @@ void airoha_ppe_put_dev(struct airoha_ppe_dev *dev)
+@@ -1908,6 +1982,142 @@ void airoha_ppe_put_dev(struct airoha_ppe_dev *dev)
  }
  EXPORT_SYMBOL_GPL(airoha_ppe_put_dev);
  
@@ -276,27 +276,46 @@ Signed-off-by: dsanke <dsanke1997@gmail.com>
 +
 +static void
 +airoha_ppe_remove_direct_flows_fdb(struct airoha_ppe *ppe,
-+				   struct net_device *dev, const u8 *addr)
++				   struct net_device *dev, const u8 *addr,
++				   bool del)
 +{
 +	int num_entries = airoha_ppe_get_total_num_entries(ppe);
 +	struct airoha_flow_table_entry *e;
++	struct net_device *br_dev = NULL;
 +	struct hlist_node *n;
 +	int i;
++
++	rcu_read_lock();
++	if (!del) {
++		br_dev = airoha_ppe_foe_get_bridge_master_rcu(dev);
++		if (!br_dev) {
++			rcu_read_unlock();
++			return;
++		}
++	}
 +
 +	spin_lock_bh(&ppe_lock);
 +
 +	for (i = 0; i < num_entries; i++) {
 +		hlist_for_each_entry_safe(e, n, &ppe->foe_flow[i], list) {
 +			if (e->type != FLOW_TYPE_L2_SUBFLOW || !e->direct_dev ||
-+			    e->direct_dev != dev ||
 +			    !ether_addr_equal(e->direct_addr, addr))
 +				continue;
++
++			if (del) {
++				if (e->direct_dev != dev)
++					continue;
++			} else if (e->direct_dev == dev ||
++				   airoha_ppe_foe_get_bridge_master_rcu(e->direct_dev) != br_dev) {
++				continue;
++			}
 +
 +			airoha_ppe_foe_remove_flow(ppe, e);
 +		}
 +	}
 +
 +	spin_unlock_bh(&ppe_lock);
++	rcu_read_unlock();
 +}
 +
 +static void airoha_ppe_remove_direct_flows(struct airoha_ppe *ppe)
@@ -325,6 +344,9 @@ Signed-off-by: dsanke <dsanke1997@gmail.com>
 +					      netdev_notifier);
 +	struct net_device *dev = netdev_notifier_info_to_dev(ptr);
 +
++	if (!net_eq(dev_net(dev), &init_net))
++		return NOTIFY_DONE;
++
 +	switch (event) {
 +	case NETDEV_GOING_DOWN:
 +	case NETDEV_DOWN:
@@ -348,7 +370,9 @@ Signed-off-by: dsanke <dsanke1997@gmail.com>
 +	struct switchdev_notifier_fdb_info *fdb_info;
 +	struct net_device *dev;
 +
-+	if (event != SWITCHDEV_FDB_DEL_TO_DEVICE || !info || !info->dev)
++	if ((event != SWITCHDEV_FDB_DEL_TO_DEVICE &&
++	     event != SWITCHDEV_FDB_ADD_TO_DEVICE) ||
++	    !info || !info->dev || !net_eq(dev_net(info->dev), &init_net))
 +		return NOTIFY_DONE;
 +
 +	dev = info->dev;
@@ -357,7 +381,8 @@ Signed-off-by: dsanke <dsanke1997@gmail.com>
 +	    fdb_info->is_local)
 +		return NOTIFY_DONE;
 +
-+	airoha_ppe_remove_direct_flows_fdb(ppe, dev, fdb_info->addr);
++	airoha_ppe_remove_direct_flows_fdb(ppe, dev, fdb_info->addr,
++					   event == SWITCHDEV_FDB_DEL_TO_DEVICE);
 +
 +	return NOTIFY_DONE;
 +}
@@ -365,7 +390,7 @@ Signed-off-by: dsanke <dsanke1997@gmail.com>
  int airoha_ppe_init(struct airoha_eth *eth)
  {
  	int foe_size, err, ppe_num_stats_entries;
-@@ -1969,8 +2154,22 @@ int airoha_ppe_init(struct airoha_eth *eth)
+@@ -1969,8 +2179,22 @@ int airoha_ppe_init(struct airoha_eth *eth)
  	if (err)
  		goto error_l2_flow_table_destroy;
  
@@ -388,7 +413,7 @@ Signed-off-by: dsanke <dsanke1997@gmail.com>
  error_l2_flow_table_destroy:
  	rhashtable_destroy(&ppe->l2_flows);
  error_flow_table_destroy:
-@@ -1983,6 +2182,10 @@ void airoha_ppe_deinit(struct airoha_eth *eth)
+@@ -1983,6 +2207,10 @@ void airoha_ppe_deinit(struct airoha_eth *eth)
  {
  	struct airoha_npu *npu;
  

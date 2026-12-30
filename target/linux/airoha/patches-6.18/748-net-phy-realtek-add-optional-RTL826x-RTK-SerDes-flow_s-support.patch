@@ -27,8 +27,8 @@ Signed-off-by: Yanghan Ye <yyh94306@gmail.com>
  drivers/net/phy/realtek/phy_patch_rtl826x.c        |  62 ++++++++++-
  drivers/net/phy/realtek/phy_patch_rtl826x.h        |   1 +
  drivers/net/phy/realtek/realtek.h                  |  11 ++
- drivers/net/phy/realtek/realtek_main.c             | 125 +++++++++++++++++++++-
- 5 files changed, 201 insertions(+), 4 deletions(-)
+ drivers/net/phy/realtek/realtek_main.c             | 131 +++++++++++++++++++++-
+ 5 files changed, 207 insertions(+), 4 deletions(-)
 
 --- a/Documentation/devicetree/bindings/net/realtek,rtl82xx.yaml
 +++ b/Documentation/devicetree/bindings/net/realtek,rtl82xx.yaml
@@ -184,7 +184,20 @@ Signed-off-by: Yanghan Ye <yyh94306@gmail.com>
  #define RTL8201F_IER				0x13
  
  #define RTL8201F_ISR				0x1e
-@@ -3364,6 +3367,10 @@
+@@ -3328,6 +3331,12 @@ static void rtl826x_link_change_notify(struct phy_device *phydev)
+ {
+ 	struct rtl826x_priv *priv = phydev->priv;
+ 
++	/* Boards using the RTK SerDes flow_s sequence refresh host AN without
++	 * resetting the running SerDes block and track PCS carrier directly.
++	 */
++	if (priv->patch_rtk_serdes)
++		return;
++
+ 	if (phydev->state != PHY_RUNNING) {
+ 		if (!READ_ONCE(priv->sds_work_disabled)) {
+ 			WRITE_ONCE(priv->sds_work_disabled, true);
+@@ -3364,6 +3373,10 @@
  		return -ENOMEM;
  
  	priv->enable_pma_low_power = device_property_read_bool(dev, "realtek,enable-pma-low-power");
@@ -195,7 +208,7 @@ Signed-off-by: Yanghan Ye <yyh94306@gmail.com>
  	priv->phydev = phydev;
  	phydev->priv = priv;
  
-@@ -3581,11 +3588,26 @@
+@@ -3581,11 +3594,26 @@
  
  static int rtl826x_config_aneg(struct phy_device *phydev)
  {
@@ -222,7 +235,7 @@ Signed-off-by: Yanghan Ye <yyh94306@gmail.com>
  	if (phydev->autoneg == AUTONEG_DISABLE)
  		return genphy_c45_pma_setup_forced(phydev);
  
-@@ -3615,8 +3637,33 @@
+@@ -3615,8 +3643,33 @@
  	return genphy_c45_check_and_restart_aneg(phydev, changed);
  }
  
@@ -256,7 +269,7 @@ Signed-off-by: Yanghan Ye <yyh94306@gmail.com>
  	int status;
  	int ret;
  
-@@ -3647,7 +3694,83 @@
+@@ -3647,7 +3700,83 @@
  			return ret;
  	}
  
