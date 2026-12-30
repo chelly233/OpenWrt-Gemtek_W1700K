@@ -83,13 +83,13 @@ index 34f529a7..4116093e 100644
  	}
  unlock:
  	mutex_unlock(&dev->mt76.mutex);
-@@ -736,5 +749,41 @@ int mt7996_npu_hw_stop(struct mt7996_dev *dev)
+@@ -736,5 +749,43 @@ int mt7996_npu_hw_stop(struct mt7996_dev *dev)
  
  int mt7996_npu_hw_stop_teardown(struct mt7996_dev *dev)
  {
 -	return __mt7996_npu_hw_stop(dev, false);
 +	struct airoha_npu *npu;
-+	int err;
++	int err, recover_err = -ENODEV;
 +
 +	err = __mt7996_npu_hw_stop(dev, false);
 +	if (!err)
@@ -103,9 +103,11 @@ index 34f529a7..4116093e 100644
 +	mutex_lock(&dev->mt76.mutex);
 +	npu = rcu_dereference_protected(dev->mt76.mmio.npu,
 +					lockdep_is_held(&dev->mt76.mutex));
++	if (npu)
++		recover_err = airoha_npu_recover_mailbox(npu);
 +	mutex_unlock(&dev->mt76.mutex);
 +
-+	if (npu && !airoha_npu_recover_mailbox(npu)) {
++	if (!recover_err) {
 +		err = __mt7996_npu_hw_stop(dev, false);
 +		if (!err)
 +			return 0;

@@ -151,7 +151,7 @@ to reduce token_lock contention on the TX hot path.
 +			struct mt76_phy *mphy = mt76_dev_phy(dev, t->phy_idx);
 +
 +			t->mgmt_counted = false;
-+			if (atomic_dec_and_test(&mphy->mgmt_tx_pending))
++			if (mphy && atomic_dec_and_test(&mphy->mgmt_tx_pending))
 +				wake_up(&dev->tx_wait);
 +		}
 +
@@ -166,7 +166,7 @@ to reduce token_lock contention on the TX hot path.
 +	}
 +
 +	if (dev->token_count < dev->token_size - MT76_TOKEN_FREE_THR &&
-+	    dev->phy.q_tx[0]->blocked)
++	    dev->phy.q_tx[0] && dev->phy.q_tx[0]->blocked)
 +		wake = true;
 +
 +	spin_unlock_bh(&dev->token_lock);

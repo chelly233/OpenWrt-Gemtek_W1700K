@@ -23,15 +23,36 @@ index d4d49ae..a9f0c9d 100644
  
  #define NF_FLOW_RULE_ACTION_MAX	24
  
-@@ -254,6 +257,7 @@ static int flow_offload_eth_src(struct net *net,
+@@ -254,6 +257,28 @@ static int flow_offload_eth_src(struct net *net,
  	case FLOW_OFFLOAD_XMIT_DIRECT:
  		addr = this_tuple->out.h_source;
  		break;
-+	case FLOW_OFFLOAD_XMIT_XFRM:
++	case FLOW_OFFLOAD_XMIT_XFRM: {
++		struct xfrm_state *x = dst_xfrm(this_tuple->dst_cache);
++		struct net_device *xso_dev = x ? READ_ONCE(x->xso.dev) : NULL;
++		int ifindex;
++
++		other_tuple = &flow->tuplehash[!dir].tuple;
++		ifindex = other_tuple->iifidx;
++		if (xso_dev && (!ifindex || ifindex == xso_dev->ifindex) &&
++		    xso_dev->xfrmdev_ops &&
++		    xso_dev->xfrmdev_ops->xdo_dev_state_xmit_ifindex) {
++			int xmit_ifindex;
++
++			xmit_ifindex = xso_dev->xfrmdev_ops->xdo_dev_state_xmit_ifindex(xso_dev, x);
++			if (xmit_ifindex)
++				ifindex = xmit_ifindex;
++		}
++		dev = dev_get_by_index(net, ifindex);
++		if (!dev)
++			return -ENOENT;
++		addr = dev->dev_addr;
++		break;
++	}
  	case FLOW_OFFLOAD_XMIT_NEIGH:
  		other_tuple = &flow->tuplehash[!dir].tuple;
  		dev = dev_get_by_index(net, other_tuple->iifidx);
-@@ -307,6 +311,42 @@ static int flow_offload_eth_dst(struct net *net,
+@@ -307,6 +332,42 @@ static int flow_offload_eth_dst(struct net *net,
  	case FLOW_OFFLOAD_XMIT_DIRECT:
  		ether_addr_copy(ha, this_tuple->out.h_dest);
  		break;
@@ -74,15 +95,34 @@ index d4d49ae..a9f0c9d 100644
  	case FLOW_OFFLOAD_XMIT_NEIGH:
  		other_tuple = &flow->tuplehash[!dir].tuple;
  		daddr = &other_tuple->src_v4;
-@@ -601,6 +641,7 @@ static int flow_offload_redirect(struct net *net,
+@@ -601,6 +662,26 @@ static int flow_offload_redirect(struct net *net,
  		this_tuple = &flow->tuplehash[dir].tuple;
  		ifindex = this_tuple->out.hw_ifidx;
  		break;
-+	case FLOW_OFFLOAD_XMIT_XFRM:
++	case FLOW_OFFLOAD_XMIT_XFRM: {
++		struct net_device *xso_dev;
++		struct xfrm_state *x;
++
++		this_tuple = &flow->tuplehash[dir].tuple;
++		other_tuple = &flow->tuplehash[!dir].tuple;
++		ifindex = other_tuple->iifidx;
++		x = dst_xfrm(this_tuple->dst_cache);
++		xso_dev = x ? READ_ONCE(x->xso.dev) : NULL;
++		if (xso_dev && (!ifindex || ifindex == xso_dev->ifindex) &&
++		    xso_dev->xfrmdev_ops &&
++		    xso_dev->xfrmdev_ops->xdo_dev_state_xmit_ifindex) {
++			int xmit_ifindex;
++
++			xmit_ifindex = xso_dev->xfrmdev_ops->xdo_dev_state_xmit_ifindex(xso_dev, x);
++			if (xmit_ifindex)
++				ifindex = xmit_ifindex;
++		}
++		break;
++	}
  	case FLOW_OFFLOAD_XMIT_NEIGH:
  		other_tuple = &flow->tuplehash[!dir].tuple;
  		ifindex = other_tuple->iifidx;
-@@ -849,6 +890,9 @@ static void __nf_flow_offload_destroy(struct nf_flow_rule *flow_rule)
+@@ -849,6 +930,9 @@ static void __nf_flow_offload_destroy(struct nf_flow_rule *flow_rule)
  	struct flow_action_entry *entry;
  	int i;
  
@@ -92,7 +132,7 @@ index d4d49ae..a9f0c9d 100644
  	for (i = 0; i < flow_rule->rule->action.num_entries; i++) {
  		entry = &flow_rule->rule->action.entries[i];
  		if (entry->id != FLOW_ACTION_REDIRECT)
-@@ -872,18 +916,19 @@ static int nf_flow_offload_alloc(const struct flow_offload_work *offload,
+@@ -872,18 +956,19 @@ static int nf_flow_offload_alloc(const struct flow_offload_work *offload,
  				 struct nf_flow_rule *flow_rule[])
  {
  	struct net *net = read_pnet(&offload->flowtable->net);
@@ -121,7 +161,7 @@ index d4d49ae..a9f0c9d 100644
  
  	return 0;
  }
-@@ -962,10 +1007,14 @@ static int flow_offload_rule_add(struct flow_offload_work *offload,
+@@ -962,10 +1047,14 @@ static int flow_offload_rule_add(struct flow_offload_work *offload,
  {
  	int ok_count = 0;
  

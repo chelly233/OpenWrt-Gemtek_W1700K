@@ -115,7 +115,7 @@ Signed-off-by: Bohdan Chubuk <chbgdn@gmail.com>
  #else
  	return NF_ACCEPT;
  #endif
-@@ -237,59 +253,140 @@ static int nf_ct_br_ipv6_check(const str
+@@ -237,63 +253,148 @@ static int nf_ct_br_ipv6_check(const str
  	return 0;
  }
  
@@ -137,6 +137,8 @@ Signed-off-by: Bohdan Chubuk <chbgdn@gmail.com>
 +		if (!pskb_may_pull(skb, PPPOE_SES_HLEN))
 +			return -1;
 +		ph = (struct ppp_hdr *)(skb->data);
++		if (ntohs(ph->hdr.length) <= 2)
++			return -1;
 +		switch (ph->proto) {
 +		case htons(PPP_IP):
 +			*proto = htons(ETH_P_IP);

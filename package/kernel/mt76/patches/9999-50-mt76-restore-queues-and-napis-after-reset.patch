@@ -1,0 +1,125 @@
+From: OpenWrt Review <review@openwrt.local>
+Subject: [PATCH] wifi: mt76: mt7996: restore queues and NAPIs after reset
+
+mt7996_npu_pre_stop() parks tx_worker, disables irq_tasklet, and snapshots
+the enabled NAPI bitmask in dev->napi_restore, while mt7996_mac_restart()
+disables all RX/TX NAPIs and only re-enables the MCU RX queues for firmware
+reload. However, mt7996_npu_post_reset() cleared dev->napi_restore and
+dev->pre_stopped without re-enabling the saved RX/TX NAPIs, irq_tasklet, or
+tx_worker, leaving Wi-Fi data paths dead after a full reset and leaving
+irq_tasklet disabled after L1 SER.
+
+In addition, L1 SER stopped disabling non-offloaded RX/TX NAPIs before the
+handshake while still calling mt7996_mac_reset_napi_enable(), which triggers
+BUG_ON(!test_bit(NAPI_STATE_SCHED, &n->state)) in napi_enable() on already
+enabled NAPIs.
+
+Disable the non-offloaded RX/TX NAPIs via mt76_napi_disable() before L1 SER,
+resynchronize dev->mt76.napi_enabled after mt7996_mac_reset_napi_enable(),
+and restore all remaining saved NAPIs, irq_tasklet, and tx_worker inside
+mt7996_npu_post_reset() under dev->npu_stop_mutex when not in terminal stop.
+---
+--- a/mt7996/init.c
++++ b/mt7996/init.c
+@@ -2125,11 +2125,42 @@ void mt7996_npu_pre_stop(struct mt7996_dev *dev)
+ 
+ void mt7996_npu_post_reset(struct mt7996_dev *dev)
+ {
++	int i;
++
+ 	mutex_lock(&dev->npu_stop_mutex);
+ 	if (READ_ONCE(dev->terminal))
+ 		goto unlock;
++
++	if (dev->pre_stopped) {
++		for (i = 0; i < __MT_RXQ_MAX; i++) {
++			if (!test_bit(i, &dev->napi_restore) ||
++			    !test_bit(i, &dev->mt76.napi_registered) ||
++			    test_bit(i, &dev->mt76.napi_enabled))
++				continue;
++
++			mt76_napi_enable(&dev->mt76, i, &dev->mt76.napi[i]);
++			local_bh_disable();
++			napi_schedule(&dev->mt76.napi[i]);
++			local_bh_enable();
++		}
++
++		if (test_bit(MT76_NAPI_TX, &dev->napi_restore) &&
++		    test_bit(MT76_NAPI_TX, &dev->mt76.napi_registered) &&
++		    !test_bit(MT76_NAPI_TX, &dev->mt76.napi_enabled)) {
++			mt76_napi_enable(&dev->mt76, MT76_NAPI_TX,
++					 &dev->mt76.tx_napi);
++			local_bh_disable();
++			napi_schedule(&dev->mt76.tx_napi);
++			local_bh_enable();
++		}
++
++		if (mt7996_irq_tasklet_enable(dev))
++			tasklet_schedule(&dev->mt76.irq_tasklet);
++		mt76_worker_enable(&dev->mt76.tx_worker);
++	}
++
+ 	dev->napi_restore = 0;
+ 	dev->pre_stopped = false;
+ unlock:
+ 	mutex_unlock(&dev->npu_stop_mutex);
+ }
+--- a/mt7996/mac.c
++++ b/mt7996/mac.c
+@@ -3098,7 +3098,7 @@ void mt7996_mac_reset_work(struct work_struct *work)
+ 	struct ieee80211_hw *hw;
+ 	struct mt7996_dev *dev;
+ 	struct mt7996_phy *phy;
+-	int err;
++	int i, err;
+ 
+ 	dev = container_of(work, struct mt7996_dev, reset_work);
+ 	hw = mt76_hw(dev);
+@@ -3166,5 +3166,23 @@ void mt7996_mac_reset_work(struct work_struct *work)
+ 	mutex_lock(&dev->mt76.mutex);
+ 
++	mt76_for_each_q_rx(&dev->mt76, i) {
++		if (mtk_wed_device_active(&dev->mt76.mmio.wed) &&
++		    mt76_queue_is_wed_rro(&dev->mt76.q_rx[i]))
++			continue;
++
++		if (mt76_npu_device_active(&dev->mt76) &&
++		    mt76_queue_is_wed_rro(&dev->mt76.q_rx[i]))
++			continue;
++
++		if (mt76_queue_is_npu_txfree(&dev->mt76.q_rx[i]))
++			continue;
++
++		if (test_bit(i, &dev->mt76.napi_registered))
++			mt76_napi_disable(&dev->mt76, i, &dev->mt76.napi[i]);
++	}
++	if (test_bit(MT76_NAPI_TX, &dev->mt76.napi_registered))
++		mt76_napi_disable(&dev->mt76, MT76_NAPI_TX, &dev->mt76.tx_napi);
++
+ 	mt76_wr(dev, MT_MCU_INT_EVENT, MT_MCU_INT_EVENT_DMA_STOPPED);
+ 	err = mt7996_poll_reset_state(dev, MT_MCU_CMD_RESET_DONE);
+ 	if (err)
+@@ -3232,6 +3250,23 @@ void mt7996_mac_reset_work(struct work_struct *work)
+ 
+ 	mutex_unlock(&dev->mt76.mutex);
+ 	wiphy_unlock(hw->wiphy);
++	mt76_for_each_q_rx(&dev->mt76, i) {
++		if (mtk_wed_device_active(&dev->mt76.mmio.wed) &&
++		    mt76_queue_is_wed_rro(&dev->mt76.q_rx[i]))
++			continue;
++
++		if (mt76_npu_device_active(&dev->mt76) &&
++		    mt76_queue_is_wed_rro(&dev->mt76.q_rx[i]))
++			continue;
++
++		if (mt76_queue_is_npu_txfree(&dev->mt76.q_rx[i]))
++			continue;
++
++		if (test_bit(i, &dev->mt76.napi_registered))
++			set_bit(i, &dev->mt76.napi_enabled);
++	}
++	if (test_bit(MT76_NAPI_TX, &dev->mt76.napi_registered))
++		set_bit(MT76_NAPI_TX, &dev->mt76.napi_enabled);
+ 	mt7996_npu_post_reset(dev);
+ 	mt7996_wed_rro_work_start(dev);
+ 	if (!READ_ONCE(dev->terminal))

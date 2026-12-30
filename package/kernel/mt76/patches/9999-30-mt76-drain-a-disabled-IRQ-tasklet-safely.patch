@@ -102,7 +102,7 @@ index 44c2e755..ef124bc8 100644
  }
  
  void __noreturn mt7996_fence_failed(struct mt7996_dev *dev,
-@@ -2125,18 +2175,35 @@ void __noreturn mt7996_fence_failed(struct mt7996_dev *dev,
+@@ -2125,18 +2175,34 @@ void __noreturn mt7996_fence_failed(struct mt7996_dev *dev,
  	      dev_name(dev->mt76.dev), phase, err);
  }
  
@@ -134,7 +134,6 @@ index 44c2e755..ef124bc8 100644
  	mt76_npu_rx_queues_deinit(&dev->mt76);
 +	mt7996_wed_rro_purge(dev);
  	mt7996_stop_hardware(dev);
-+	mt76_free_device(&dev->mt76);
 +}
  
  void mt7996_free_irqs(struct mt7996_dev *dev)

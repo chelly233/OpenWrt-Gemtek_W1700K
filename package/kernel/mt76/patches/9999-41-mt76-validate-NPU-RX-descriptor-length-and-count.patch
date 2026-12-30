@@ -39,19 +39,31 @@ Signed-off-by: dsanke <dsanke1997@gmail.com>
  	spin_unlock_bh(&q->lock);
  }
  
-@@ -95,13 +96,32 @@ static int mt76_npu_rx_process_entry(str
+@@ -110,13 +111,44 @@ static int mt76_npu_rx_process_entry(str
  		if (nframes == q->pending && !nframes) {
  			nframes = FIELD_GET(NPU_RX_DMA_PKT_COUNT_MASK, info);
  			nframes = max_t(int, nframes, 1);
-+			if (unlikely(nframes > q->queued)) {
-+				dev_err_ratelimited(dev->dev,
-+						    "NPU RX invalid frame count %d (queued %d)\n",
-+						    nframes, q->queued);
-+				nframes = q->queued;
-+				q->rx_drop = true;
-+			}
  		}
  
++		if (unlikely(!q->queued || !e->buf)) {
++			if (q->rx_head) {
++				dev_kfree_skb(q->rx_head);
++				q->rx_head = NULL;
++			}
++			q->pending = 0;
++			q->rx_drop = false;
++			ret = -EINVAL;
++			goto error_unlock;
++		}
++
++		if (unlikely(nframes > q->queued)) {
++			dev_err_ratelimited(dev->dev,
++					    "NPU RX invalid frame count %d (queued %d)\n",
++					    nframes, q->queued);
++			nframes = q->queued;
++			q->rx_drop = true;
++		}
++
  		dma_sync_single_for_cpu(dev->dma_dev, e->dma_addr[0],
  					e->dma_len[0],
  					page_pool_get_dma_dir(q->page_pool));
@@ -71,14 +83,19 @@ Signed-off-by: dsanke <dsanke1997@gmail.com>
 +			e->dma_len[0] = 0;
 +		} else if (!q->rx_head) {
  			q->rx_head = napi_build_skb(e->buf, q->buf_size);
- 			if (!q->rx_head)
- 				return -ENOMEM;
-@@ -154,14 +174,25 @@ static int mt76_npu_rx_process_entry(str
+ 			if (!q->rx_head) {
+ 				ret = -ENOMEM;
+@@ -134,14 +167,30 @@ static int mt76_npu_rx_process_entry(str
  				skb_add_rx_frag(q->rx_head, nr_frags, page,
  						e->buf - page_address(page),
  						len, q->buf_size);
-+			else
++			else {
 +				mt76_put_page_pool_buf(e->buf, false);
++				e->buf = NULL;
++				e->dma_addr[0] = 0;
++				e->dma_len[0] = 0;
++				q->rx_drop = true;
++			}
  		}
  
  		q->tail = (q->tail + 1) % q->ndesc;

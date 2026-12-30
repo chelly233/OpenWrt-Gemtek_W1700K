@@ -15,7 +15,7 @@ new file mode 100644
 index 0000000..a591a7a
 --- /dev/null
 +++ b/drivers/net/ethernet/airoha/airoha_soe.c
-@@ -0,0 +1,1966 @@
+@@ -0,0 +1,1971 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/* Airoha Secure Offload Engine (SOE) provider for the Ethernet driver.
 + *
@@ -1740,7 +1740,7 @@ index 0000000..a591a7a
 +	if (!conduit)
 +		return;
 +
-+	if (dev->xfrmdev_ops && dev->xfrmdev_ops != &airoha_soe_dsa_xfrmdev_ops)
++	if (dev->xfrmdev_ops)
 +		goto out;
 +
 +	/* Mirror ESP capability onto DSA users while programming SAs on the conduit. */
@@ -1785,10 +1785,15 @@ index 0000000..a591a7a
 +static int airoha_soe_netdev_event(struct notifier_block *nb,
 +				   unsigned long event, void *ptr)
 +{
++	struct net_device *dev = netdev_notifier_info_to_dev(ptr);
++
++	if (!dev || !net_eq(dev_net(dev), &init_net))
++		return NOTIFY_DONE;
++
 +	switch (event) {
 +	case NETDEV_REGISTER:
 +	case NETDEV_CHANGENAME:
-+		airoha_soe_dsa_proxy_scan(true);
++		airoha_soe_dsa_proxy_enable(dev);
 +		break;
 +	}
 +
@@ -1916,7 +1921,7 @@ index 0000000..a591a7a
 +	/* Enable the packet engines; reset leaves SOE present but idle. */
 +	writel(AIROHA_SOE_INT_ALL, base + AIROHA_SOE_INT_STS);
 +	writel(AIROHA_SOE_CNT_CLR_ALL, base + AIROHA_SOE_CNT_CLR);
-+	writel(AIROHA_SOE_INT_ALL, base + AIROHA_SOE_INT_EN);
++	writel(0, base + AIROHA_SOE_INT_EN);
 +	writel(AIROHA_SOE_GLB_CFG_ENC_EN | AIROHA_SOE_GLB_CFG_DEC_EN,
 +	       base + AIROHA_SOE_GLB_CFG);
 +

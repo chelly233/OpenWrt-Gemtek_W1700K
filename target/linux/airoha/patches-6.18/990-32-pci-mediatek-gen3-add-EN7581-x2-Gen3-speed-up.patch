@@ -59,7 +59,7 @@ diff --git a/drivers/pci/controller/pcie-mediatek-gen3.c b/drivers/pci/controlle
 +		void __iomem *cfg;
 +		u8 cap_ptr;
 +		u32 val_hdr, lnk;
-+		int speed = 0;
++		int speed = 0, ttl = 48;
 +
 +		msleep(800);
 +
@@ -69,7 +69,7 @@ diff --git a/drivers/pci/controller/pcie-mediatek-gen3.c b/drivers/pci/controlle
 +
 +			/* Walk PCI cap list to find PCIe cap (ID=0x10) */
 +			cap_ptr = readl_relaxed(cfg + PCI_CAPABILITY_LIST) & 0xFF;
-+			while (cap_ptr >= 0x40) {
++			while (cap_ptr >= 0x40 && ttl-- > 0) {
 +				val_hdr = readl_relaxed(cfg + cap_ptr);
 +				if ((val_hdr & 0xFF) == PCI_CAP_ID_EXP) {
 +					lnk = readl_relaxed(cfg + cap_ptr + PCI_EXP_LNKCTL);

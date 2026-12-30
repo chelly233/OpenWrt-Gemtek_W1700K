@@ -27,22 +27,32 @@ Signed-off-by: Yanghan Ye <yyh94306@gmail.com>
 diff --git a/net/netfilter/nf_flow_table_core.c b/net/netfilter/nf_flow_table_core.c
 --- a/net/netfilter/nf_flow_table_core.c
 +++ b/net/netfilter/nf_flow_table_core.c
-@@ -763,6 +763,14 @@ int nf_flow_table_init(struct nf_flowtable *flowtable)
+@@ -763,6 +763,24 @@ int nf_flow_table_init(struct nf_flowtable *flowtable)
  }
  EXPORT_SYMBOL_GPL(nf_flow_table_init);
  
 +static bool nf_flow_tuple_uses_dev(const struct flow_offload_tuple *tuple,
 +				   const struct net_device *dev)
 +{
-+	return tuple->iifidx == dev->ifindex ||
-+	       tuple->out.ifidx == dev->ifindex ||
-+	       tuple->out.hw_ifidx == dev->ifindex;
++	if (tuple->iifidx == dev->ifindex)
++		return true;
++
++	switch (tuple->xmit_type) {
++	case FLOW_OFFLOAD_XMIT_DIRECT:
++		return tuple->out.ifidx == dev->ifindex ||
++		       tuple->out.hw_ifidx == dev->ifindex;
++	case FLOW_OFFLOAD_XMIT_NEIGH:
++	case FLOW_OFFLOAD_XMIT_XFRM:
++		return tuple->dst_cache && tuple->dst_cache->dev == dev;
++	default:
++		return false;
++	}
 +}
 +
  static void nf_flow_table_do_cleanup(struct nf_flowtable *flow_table,
  				     struct flow_offload *flow, void *data)
  {
-@@ -774,8 +782,8 @@ static void nf_flow_table_do_cleanup(struct nf_flowtable *flow_table,
+@@ -774,8 +792,8 @@ static void nf_flow_table_do_cleanup(struct nf_flowtable *flow_table,
  	}
  
  	if (net_eq(nf_ct_net(flow->ct), dev_net(dev)) &&

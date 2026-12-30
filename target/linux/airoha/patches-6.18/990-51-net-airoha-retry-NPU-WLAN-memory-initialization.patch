@@ -8,7 +8,7 @@ Signed-off-by: dsanke <dsanke1997@gmail.com>
 
 --- a/drivers/net/ethernet/airoha/airoha_npu.c
 +++ b/drivers/net/ethernet/airoha/airoha_npu.c
-@@ -549,29 +549,55 @@ airoha_npu_wlan_set_reserved_memory(stru
+@@ -549,29 +549,52 @@ airoha_npu_wlan_set_reserved_memory(stru
  					sizeof(val), GFP_KERNEL);
  }
  
@@ -28,14 +28,11 @@ Signed-off-by: dsanke <dsanke1997@gmail.com>
 +			err = airoha_npu_wlan_set_reserved_memory(npu, ifindex,
 +								  name, cmd);
 +		if (!err)
-+			break;
-+		mdelay(10);
-+		retry_cnt--;
++			return 0;
++		if (--retry_cnt)
++			msleep(10);
 +	}
-+	mdelay(10);
-+	if (!retry_cnt)
-+		return err;
-+	return 0;
++	return err;
 +}
 +
  static int airoha_npu_wlan_init_memory(struct airoha_npu *npu)
@@ -69,7 +66,7 @@ Signed-off-by: dsanke <dsanke1997@gmail.com>
  	if (err)
  		return err;
  
-@@ -584,8 +610,8 @@ static int airoha_npu_wlan_init_memory(s
+@@ -584,8 +607,8 @@ static int airoha_npu_wlan_init_memory(s
  	}
  
  	cmd = WLAN_FUNC_SET_WAIT_IS_FORCE_TO_CPU;

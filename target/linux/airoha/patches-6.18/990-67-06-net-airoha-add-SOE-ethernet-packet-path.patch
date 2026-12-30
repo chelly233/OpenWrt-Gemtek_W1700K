@@ -771,7 +771,7 @@ Signed-off-by: Jihong Min <hurryman2212@gmail.com>
  
  	if (qdma->syncing_gro_features)
  		return 0;
-@@ -2621,6 +3009,119 @@ static int airoha_dev_set_features(struct net_device *netdev,
+@@ -2621,6 +3009,120 @@ static int airoha_dev_set_features(struct net_device *netdev,
  	return 0;
  }
  
@@ -785,6 +785,7 @@ Signed-off-by: Jihong Min <hurryman2212@gmail.com>
 +	struct airoha_queue_entry *e;
 +	struct netdev_queue *txq;
 +	struct airoha_queue *q;
++	unsigned long flags;
 +	LIST_HEAD(tx_list);
 +	int i = 0, qid;
 +	void *data;
@@ -802,14 +803,14 @@ Signed-off-by: Jihong Min <hurryman2212@gmail.com>
 +		return -ENODEV;
 +	}
 +
-+	spin_lock_bh(&q->lock);
++	spin_lock_irqsave(&q->lock, flags);
 +
 +	txq = skb_get_tx_queue(netdev, skb);
 +	nr_frags = 1 + skb_shinfo(skb)->nr_frags;
 +	if (q->queued + nr_frags >= q->ndesc) {
 +		netif_tx_stop_queue(txq);
 +		q->txq_stopped = true;
-+		spin_unlock_bh(&q->lock);
++		spin_unlock_irqrestore(&q->lock, flags);
 +		rcu_read_unlock();
 +		return -EBUSY;
 +	}
@@ -869,7 +870,7 @@ Signed-off-by: Jihong Min <hurryman2212@gmail.com>
 +	airoha_qdma_rmw(qdma, REG_TX_CPU_IDX(qid), TX_RING_CPU_IDX_MASK,
 +			FIELD_PREP(TX_RING_CPU_IDX_MASK, index));
 +
-+	spin_unlock_bh(&q->lock);
++	spin_unlock_irqrestore(&q->lock, flags);
 +	rcu_read_unlock();
 +
 +	return 0;
@@ -881,7 +882,7 @@ Signed-off-by: Jihong Min <hurryman2212@gmail.com>
 +		e->dma_addr = 0;
 +	}
 +	list_splice(&tx_list, &q->tx_list);
-+	spin_unlock_bh(&q->lock);
++	spin_unlock_irqrestore(&q->lock, flags);
 +	rcu_read_unlock();
 +
 +	return -ENOMEM;
@@ -891,15 +892,16 @@ Signed-off-by: Jihong Min <hurryman2212@gmail.com>
  static netdev_tx_t airoha_dev_xmit(struct sk_buff *skb,
  				   struct net_device *netdev)
  {
-@@ -2630,6 +3131,7 @@ static netdev_tx_t airoha_dev_xmit(struct sk_buff *skb,
+@@ -2630,7 +3132,8 @@ static netdev_tx_t airoha_dev_xmit(struct sk_buff *skb,
  	struct airoha_qdma *qdma;
  	struct netdev_queue *txq;
  	struct airoha_queue *q;
+ 	unsigned long flags;
 +	bool soe_decrypt_skb = false;
  	LIST_HEAD(tx_list);
  	dma_addr_t addr;
  	int i = 0, qid;
-@@ -2670,6 +3172,11 @@ static netdev_tx_t airoha_dev_xmit(struct sk_buff *skb,
+@@ -2671,6 +3173,11 @@ static netdev_tx_t airoha_dev_xmit(struct sk_buff *skb,
  	       FIELD_PREP(QDMA_ETH_TXMSG_FPORT_MASK, fport) |
  	       FIELD_PREP(QDMA_ETH_TXMSG_METER_MASK, 0x7f);
  
@@ -911,7 +913,7 @@ Signed-off-by: Jihong Min <hurryman2212@gmail.com>
  	q = &qdma->q_tx[qid];
  	if (WARN_ON_ONCE(!q->ndesc))
  		goto error;
-@@ -2748,12 +3255,24 @@ static netdev_tx_t airoha_dev_xmit(struct sk_buff *skb,
+@@ -2749,12 +3256,24 @@ static netdev_tx_t airoha_dev_xmit(struct sk_buff *skb,
  		q->txq_stopped = true;
  	}
  
@@ -922,7 +924,7 @@ Signed-off-by: Jihong Min <hurryman2212@gmail.com>
  				TX_RING_CPU_IDX_MASK,
  				FIELD_PREP(TX_RING_CPU_IDX_MASK, index));
  
- 	spin_unlock_irq(&q->lock);
+ 	spin_unlock_irqrestore(&q->lock, flags);
 +
 +	/* SOE decrypt flow binding needs the final egress netdev and QDMA
 +	 * descriptor context. The SOE RX path marks only candidate packets; bind

@@ -12,7 +12,6 @@ import * as txq from 'wifi.txq';
 import { find_phy } from 'wifi.utils';
 import * as nl80211 from 'nl80211';
 import * as fs from 'fs';
-import * as uloop from 'uloop';
 
 global.radio = ARGV[2];
 
@@ -44,7 +43,9 @@ function invalidate_radio_txpower_retry(phy, radio) {
 	if (radio == null || radio < 0)
 		return;
 
-	fs.writefile(txpower_token_file(phy, radio), `${time()}:cancelled`);
+	fs.writefile(txpower_token_file(phy, radio), sprintf('%J', {
+		token: `${time()}:cancelled`,
+	}));
 }
 
 function reset_config(phy, radio) {
@@ -103,7 +104,15 @@ function txpower_configured(ifname, txpower, after_set) {
 
 	let target = target_txpower(txpower);
 
-	return target != null ? info.wiphy_tx_power_level == target : after_set;
+	if (target == null)
+		return after_set;
+
+	if (info.wiphy_tx_power_level == target)
+		return true;
+
+	return after_set && info.wiphy_tx_power_level != null &&
+	       info.wiphy_tx_power_level > 0 &&
+	       info.wiphy_tx_power_level <= target;
 }
 
 function setup_radio_txpower(phy, config, ifnames, quiet) {
@@ -114,6 +123,7 @@ function setup_radio_txpower(phy, config, ifnames, quiet) {
 	let missing = [];
 	let pending = [];
 	let failed = [];
+	let target = target_txpower(config.txpower);
 
 	for (let ifname in ifnames) {
 		if (!fs.access(`/sys/class/net/${ifname}`)) {
@@ -121,7 +131,18 @@ function setup_radio_txpower(phy, config, ifnames, quiet) {
 			continue;
 		}
 
-		if (txpower_configured(ifname, config.txpower, false)) {
+		let info = get_interface_info(ifname);
+		if (!info) {
+			push(missing, ifname);
+			continue;
+		}
+
+		if (!ap_interface_ready(ifname, info)) {
+			push(pending, ifname);
+			continue;
+		}
+
+		if (target != null && info.wiphy_tx_power_level == target) {
 			push(configured, ifname);
 			continue;
 		}
@@ -169,34 +190,81 @@ function pending_txpower_ifnames(status) {
 }
 
 function schedule_radio_txpower_retry(phy, config, ifnames) {
-	if (config.radio == null || config.radio < 0)
+	if (!phy || config.radio == null || config.radio < 0 || config.txpower == null)
 		return;
 
 	if (!length(ifnames))
 		return;
 
-	let token_file = txpower_token_file(phy, config.radio);
-	let token = `${time()}:${config.txpower}:${join(' ', ifnames)}`;
+	if (!match(phy, /^[A-Za-z0-9._:-]+$/))
+		return;
 
-	fs.writefile(token_file, token);
+	let radio = +config.radio;
+	let token_file = txpower_token_file(phy, radio);
+	let uptime = split(trim(fs.readfile('/proc/uptime') ?? '', '\n'), ' ')[0] ?? '0';
+	let pid = fs.readlink('/proc/self') ?? '0';
+	let token = `${time()}:${uptime}:${pid}`;
+	let state = {
+		token,
+		txpower: config.txpower,
+		ifnames,
+	};
 
-	if (!uloop.task(() => {
-		let pending = ifnames;
+	if (!fs.writefile(token_file, sprintf('%J', state))) {
+		log(`Failed to write txpower retry state for '${phy}' radio ${radio}`);
+		return;
+	}
 
-		for (let i = 0; i < txpower_retry_count; i++) {
-			system([ '/bin/sleep', `${txpower_retry_delay}` ]);
+	if (system(`/usr/bin/ucode /lib/netifd/wireless/mac80211.sh mac80211 txpower_retry '${phy}' '${radio}' '${token}' </dev/null >/dev/null 2>&1 &`))
+		log(`Failed to schedule txpower retry for '${phy}' radio ${radio}`);
+}
 
-			if (fs.readfile(token_file) != token)
-				return;
+function run_txpower_retry() {
+	let phy = ARGV[2];
+	let radio = +ARGV[3];
+	let token = ARGV[4];
 
-			pending = pending_txpower_ifnames(setup_radio_txpower(phy, config, pending, true));
-			if (!length(pending))
-				return;
+	if (!phy || ARGV[3] == null || radio < 0 || !token)
+		return 1;
+
+	let token_file = txpower_token_file(phy, radio);
+	let pending = null;
+
+	for (let i = 0; i < txpower_retry_count; i++) {
+		system([ '/bin/sleep', `${txpower_retry_delay}` ]);
+
+		let raw = fs.readfile(token_file);
+		if (!raw)
+			return 0;
+
+		let state = null;
+		try {
+			state = json(raw);
+		} catch (e) {
+			return 0;
 		}
 
-		log(`Txpower setup for '${phy}' radio ${config.radio} still pending on interfaces: ${join(' ', pending)}`);
-	}))
-		log(`Failed to schedule txpower retry for '${phy}' radio ${config.radio}`);
+		if (state?.token != token)
+			return 0;
+
+		let ifnames = pending ?? state.ifnames;
+		if (type(ifnames) != 'array' || !length(ifnames))
+			return 0;
+
+		let status = setup_radio_txpower(phy, { radio, txpower: state.txpower }, ifnames, true);
+		pending = pending_txpower_ifnames(status);
+		if (!length(pending)) {
+			if (fs.readfile(token_file) == raw)
+				fs.unlink(token_file);
+			return 0;
+		}
+	}
+
+	if (pending && length(pending))
+		system([ '/usr/bin/logger', '-t', 'wifi-scripts',
+			`Txpower setup for '${phy}' radio ${radio} still pending on interfaces: ${join(' ', pending)}` ]);
+
+	return 0;
 }
 
 function get_channel_frequency(band, channel) {
@@ -514,6 +582,10 @@ case 'setup':
 
 case 'teardown':
 	ret = teardown();
+	break;
+
+case 'txpower_retry':
+	ret = run_txpower_retry();
 	break;
 }
 

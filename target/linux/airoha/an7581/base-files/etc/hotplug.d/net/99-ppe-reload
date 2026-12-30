@@ -24,17 +24,19 @@ case "$dev_name" in
 			trap 'lock -u "$lock_file"' EXIT
 
 			[ "$(cat "$pending_file" 2>/dev/null)" = "$token" ] || exit 0
+			[ -d "/sys/class/net/$dev_name/brport" ] || exit 0
 			[ -x /etc/init.d/firewall ] || exit 0
 
-			# Skip the reload when the interface is already part of the
-			# bridge flowtable; only a re-created device needs new rules.
-			nft list flowtable bridge fw4 fb 2>/dev/null |
+			# Skip the reload when bridge offload is inactive or when the
+			# interface is already part of the bridge flowtable.
+			ft_out="$(nft list flowtable bridge fw4 fb 2>/dev/null)" || exit 0
+			printf '%s\n' "$ft_out" |
 				grep -qw "\"$dev_name\"" && exit 0
 
 			logger -t wifi-fix "Reload firewall for $dev_name"
 
 			/etc/init.d/firewall reload
-		) &
+		) </dev/null >/dev/null 2>&1 &
 		;;
 esac
 

@@ -8,7 +8,7 @@ be reclaimed along with subsequent entries on the shared queue.
 
 --- a/drivers/net/ethernet/airoha/airoha_eth.c
 +++ b/drivers/net/ethernet/airoha/airoha_eth.c
-@@ -1387,17 +1387,18 @@
+@@ -1387,18 +1387,19 @@
  	irq_queued = FIELD_GET(IRQ_ENTRY_LEN_MASK, status);
  
  	while (irq_queued > 0 && done < budget) {
@@ -19,6 +19,7 @@ be reclaimed along with subsequent entries on the shared queue.
  		struct airoha_queue *q;
  		u32 index, desc_ctrl;
  		struct sk_buff *skb;
+ 		unsigned long flags;
  
 -		if (val == 0xff)
 +		/* 0x000000ff identifies descriptor 255 on TX ring 0. */

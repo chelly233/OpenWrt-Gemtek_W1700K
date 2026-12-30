@@ -127,7 +127,7 @@ Signed-off-by: HandSonic <8078023+handsonic@users.noreply.github.com>
  		goto unlock;
  	}
 +	if (core->mbox_slot >= NPU_MBOX_NUM_SLOTS) {
-+		ret = -EIO;
++		ret = health_check ? -EIO : -ETIMEDOUT;
 +		goto unlock;
 +	}
 +	if (!health_check && core->mbox_blocked) {

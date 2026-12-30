@@ -240,8 +240,9 @@ index a00fcfc4..44c2e755 100644
  	for (i = 0; i < ARRAY_SIZE(dev->wed_rro.addr_elem); i++) {
 -		int j;
 -
- 		ptr = dmam_alloc_coherent(dev->mt76.dma_dev,
+-		ptr = dmam_alloc_coherent(dev->mt76.dma_dev,
 -				MT7996_RRO_WINDOW_MAX_SIZE * sizeof(*addr),
++		ptr = mt76_dma_alloc_coherent(&dev->mt76,
 +				MT7996_RRO_WINDOW_MAX_SIZE *
 +				sizeof(struct mt7996_wed_rro_addr),
  				&dev->wed_rro.addr_elem[i].phy_addr,
@@ -274,10 +275,11 @@ index a00fcfc4..44c2e755 100644
 @@ -1101,18 +1138,15 @@ static int mt7996_wed_rro_init(struct mt7996_dev *dev)
  	}
  
- 	ptr = dmam_alloc_coherent(dev->mt76.dma_dev,
+-	ptr = dmam_alloc_coherent(dev->mt76.dma_dev,
 -				  MT7996_RRO_WINDOW_MAX_LEN * sizeof(*addr),
-+				  MT7996_RRO_WINDOW_MAX_LEN *
-+				  sizeof(struct mt7996_wed_rro_addr),
++	ptr = mt76_dma_alloc_coherent(&dev->mt76,
++				      MT7996_RRO_WINDOW_MAX_LEN *
++				      sizeof(struct mt7996_wed_rro_addr),
  				  &dev->wed_rro.session.phy_addr,
  				  GFP_KERNEL);
  	if (!ptr)
@@ -524,7 +526,7 @@ index a00fcfc4..44c2e755 100644
  
  	return 0;
  }
-@@ -2032,23 +2171,12 @@ int mt7996_shutdown_device(struct mt7996_dev *dev)
+@@ -2032,23 +2171,16 @@ int mt7996_shutdown_device(struct mt7996_dev *dev)
  {
  	int err;
  
@@ -544,9 +546,11 @@ index a00fcfc4..44c2e755 100644
  	if (err) {
  		dev_emerg(dev->mt76.dev,
  			  "failed to fence NPU during shutdown: %d\n", err);
--		mt7996_quarantine_device(dev);
--		return err;
-+		mt7996_fence_failed(dev, "device shutdown", err);
+ 		mt7996_quarantine_device(dev);
++		mt76_npu_disable_irqs(&dev->mt76);
++		mt7996_irq_disable(dev, ~0);
++		mt7996_dma_disable(dev, true);
+ 		return err;
  	}
  
  	mt76_npu_disable_irqs(&dev->mt76);

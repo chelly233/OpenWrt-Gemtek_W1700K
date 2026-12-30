@@ -17,10 +17,18 @@ Signed-off-by: Bohdan Chubuk <chbgdn@gmail.com>
 ---
 --- a/root/usr/share/ucode/fw4.uc	2026-07-01 09:54:35.812914268 +0300
 +++ b/root/usr/share/ucode/fw4.uc	2026-07-01 09:54:55.802938364 +0300
-@@ -575,6 +575,59 @@
+@@ -575,6 +575,99 @@
  		return false;
  	},
  
++	check_bridge_table: function() {
++		for (let item in nft_json_command("list", "tables", "bridge"))
++			if (item.table?.name == "fw4")
++				return true;
++
++		return false;
++	},
++
 +	check_bridge_flowtable: function() {
 +		for (let item in nft_json_command("list", "flowtables", "bridge"))
 +			if (item.flowtable?.table == "fw4" && item.flowtable?.name == "fb")
@@ -29,8 +37,11 @@ Signed-off-by: Bohdan Chubuk <chbgdn@gmail.com>
 +		return false;
 +	},
 +
-+	supports_bridge_flowtable: function(devices) {
-+		let flags = this.default_option("flow_offloading_hw") ? "flags offload;" : "";
++	supports_bridge_flowtable: function(devices, hw) {
++		if (!length(devices))
++			return false;
++
++		let flags = hw ? "flags offload;" : "";
 +		let nft_test = `
 +			add table bridge fw4-bridge-offload-test;
 +			add flowtable bridge fw4-bridge-offload-test fb {
@@ -74,34 +85,67 @@ Signed-off-by: Bohdan Chubuk <chbgdn@gmail.com>
 +		return sort(uniq(bridge_devs));
 +	},
 +
++	plan_bridge_flowtable: function(devices) {
++		let bridge_devs = this.resolve_bridge_devices(devices);
++
++		if (!length(bridge_devs))
++			return null;
++
++		if (this.default_option("flow_offloading_hw")) {
++			if (this.supports_bridge_flowtable(bridge_devs, true))
++				return { devices: bridge_devs, hw: true };
++
++			let hw_devs = filter(bridge_devs,
++				d => this.supports_bridge_flowtable([ d ], true));
++			if (length(hw_devs) > 0 &&
++			    this.supports_bridge_flowtable(hw_devs, true))
++				return { devices: hw_devs, hw: true };
++		}
++
++		if (this.supports_bridge_flowtable(bridge_devs, false))
++			return { devices: bridge_devs, hw: false };
++
++		let sw_devs = filter(bridge_devs,
++			d => this.supports_bridge_flowtable([ d ], false));
++		if (length(sw_devs) > 0 &&
++		    this.supports_bridge_flowtable(sw_devs, false))
++			return { devices: sw_devs, hw: false };
++
++		return null;
++	},
++
  	read_state: function() {
  		let fd = fs.open(STATEFILE, "r");
  		let state = null;
 --- a/root/usr/share/firewall4/templates/ruleset.uc	2026-07-01 09:54:35.813882416 +0300
 +++ b/root/usr/share/firewall4/templates/ruleset.uc	2026-07-01 09:55:01.833025066 +0300
-@@ -469,4 +469,31 @@
+@@ -469,4 +469,35 @@
  	}
  {% fw4.includes('table-append') %}
  }
++{% let has_bridge_table = fw4.check_bridge_table(); %}
++{% let has_bridge_ft = fw4.check_bridge_flowtable(); %}
++{% let bridge_ft = fw4.plan_bridge_flowtable(flowtable_devices); %}
++{% if (has_bridge_table || bridge_ft): %}
 +table bridge fw4
 +flush table bridge fw4
-+{% if (fw4.check_bridge_flowtable()): %}
++{%  if (has_bridge_ft): %}
 +delete flowtable bridge fw4 fb
++{%  endif %}
 +{% endif %}
++{% if (bridge_ft): %}
 +
-+{% let bridge_devices = fw4.resolve_bridge_devices(flowtable_devices); %}
-+{% if (length(bridge_devices) > 0 && fw4.supports_bridge_flowtable(bridge_devices)): %}
 +table bridge fw4 {
 +	#
 +	# Bridge flowtable
 +	#
 +	flowtable fb {
 +		hook ingress priority 0;
-+		devices = {{ fw4.set(bridge_devices, true) }};
++		devices = {{ fw4.set(bridge_ft.devices, true) }};
 +		counter;
-+{% if (fw4.default_option("flow_offloading_hw")): %}
++{%  if (bridge_ft.hw): %}
 +		flags offload;
-+{% endif %}
++{%  endif %}
 +	}
 +
 +	chain forward {

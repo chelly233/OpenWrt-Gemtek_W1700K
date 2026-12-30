@@ -23,7 +23,15 @@ Signed-off-by: dsanke <dsanke1997@gmail.com>
  			dev_kfree_skb(q->skb);
  			q->skb = NULL;
  		}
-@@ -1248,12 +1250,13 @@ static int airoha_qdma_tx_napi_poll(struct napi_struct *napi, int budget)
+@@ -1233,6 +1235,7 @@ static int airoha_qdma_tx_napi_poll(struct napi_struct *napi, int budget)
+ 		struct airoha_queue *q;
+ 		u32 index, desc_ctrl;
+ 		struct sk_buff *skb;
++		unsigned long flags;
+ 
+ 		if (val == 0xff)
+ 			break;
+@@ -1248,12 +1251,13 @@ static int airoha_qdma_tx_napi_poll(struct napi_struct *napi, int budget)
  		q = &qdma->q_tx[qid];
  		if (!q->ndesc)
  			continue;
@@ -34,74 +42,87 @@ Signed-off-by: dsanke <dsanke1997@gmail.com>
  			continue;
  
 -		spin_lock_bh(&q->lock);
-+		spin_lock_irq(&q->lock);
++		spin_lock_irqsave(&q->lock, flags);
  
  		if (!q->queued)
  			goto unlock;
-@@ -1303,7 +1306,7 @@ static int airoha_qdma_tx_napi_poll(struct napi_struct *napi, int budget)
+@@ -1303,7 +1307,7 @@ static int airoha_qdma_tx_napi_poll(struct napi_struct *napi, int budget)
  		}
  
  unlock:
 -		spin_unlock_bh(&q->lock);
-+		spin_unlock_irq(&q->lock);
++		spin_unlock_irqrestore(&q->lock, flags);
  	}
  
  	if (done) {
-@@ -1436,7 +1439,7 @@ static void airoha_qdma_tx_cleanup(struct airoha_qdma *qdma)
+@@ -1433,11 +1437,12 @@ static void airoha_qdma_tx_cleanup(struct airoha_qdma *qdma)
+ 		struct airoha_queue *q = &qdma->q_tx[i];
+ 		u16 index = 0;
+ 		int j;
++		unsigned long flags;
+ 
  		if (!q->ndesc)
  			continue;
  
 -		spin_lock_bh(&q->lock);
-+		spin_lock_irq(&q->lock);
++		spin_lock_irqsave(&q->lock, flags);
  
  		q->flushing = true;
  		for (j = 0; j < q->ndesc; j++) {
-@@ -1481,7 +1484,7 @@ static void airoha_qdma_tx_cleanup(struct airoha_qdma *qdma)
+@@ -1481,7 +1486,7 @@ static void airoha_qdma_tx_cleanup(struct airoha_qdma *qdma)
  		airoha_qdma_rmw(qdma, REG_TX_DMA_IDX(i), TX_RING_DMA_IDX_MASK,
  				FIELD_PREP(TX_RING_DMA_IDX_MASK, index));
  
 -		spin_unlock_bh(&q->lock);
-+		spin_unlock_irq(&q->lock);
++		spin_unlock_irqrestore(&q->lock, flags);
  	}
  }
  
-@@ -2672,7 +2675,7 @@ static netdev_tx_t airoha_dev_xmit(struct sk_buff *skb,
+@@ -2630,6 +2635,7 @@ static netdev_tx_t airoha_dev_xmit(struct sk_buff *skb,
+ 	struct airoha_qdma *qdma;
+ 	struct netdev_queue *txq;
+ 	struct airoha_queue *q;
++	unsigned long flags;
+ 	LIST_HEAD(tx_list);
+ 	dma_addr_t addr;
+ 	int i = 0, qid;
+@@ -2672,7 +2678,7 @@ static netdev_tx_t airoha_dev_xmit(struct sk_buff *skb,
  	if (WARN_ON_ONCE(!q->ndesc))
  		goto error;
  
 -	spin_lock_bh(&q->lock);
-+	spin_lock_irq(&q->lock);
++	spin_lock_irqsave(&q->lock, flags);
  
  	if (q->flushing)
  		goto error_unlock;
-@@ -2684,7 +2687,7 @@ static netdev_tx_t airoha_dev_xmit(struct sk_buff *skb,
+@@ -2684,7 +2690,7 @@ static netdev_tx_t airoha_dev_xmit(struct sk_buff *skb,
  		/* not enough space in the queue */
  		netif_tx_stop_queue(txq);
  		q->txq_stopped = true;
 -		spin_unlock_bh(&q->lock);
-+		spin_unlock_irq(&q->lock);
++		spin_unlock_irqrestore(&q->lock, flags);
  		rcu_read_unlock();
  
  		return NETDEV_TX_BUSY;
-@@ -2751,7 +2754,7 @@ static netdev_tx_t airoha_dev_xmit(struct sk_buff *skb,
+@@ -2751,7 +2757,7 @@ static netdev_tx_t airoha_dev_xmit(struct sk_buff *skb,
  				TX_RING_CPU_IDX_MASK,
  				FIELD_PREP(TX_RING_CPU_IDX_MASK, index));
  
 -	spin_unlock_bh(&q->lock);
-+	spin_unlock_irq(&q->lock);
++	spin_unlock_irqrestore(&q->lock, flags);
  	rcu_read_unlock();
  
  	return NETDEV_TX_OK;
-@@ -2761,7 +2764,7 @@ static netdev_tx_t airoha_dev_xmit(struct sk_buff *skb,
+@@ -2761,7 +2767,7 @@ static netdev_tx_t airoha_dev_xmit(struct sk_buff *skb,
  		airoha_unmap_xmit_buf(dev->eth, e);
  	list_splice(&tx_list, &q->tx_list);
  error_unlock:
 -	spin_unlock_bh(&q->lock);
-+	spin_unlock_irq(&q->lock);
++	spin_unlock_irqrestore(&q->lock, flags);
  error:
  	dev_kfree_skb_any(skb);
  	netdev->stats.tx_dropped++;
-@@ -4338,8 +4341,10 @@ static int airoha_en7581_get_dev_from_sport(struct airoha_qdma_desc *desc,
+@@ -4338,8 +4344,10 @@ static int airoha_en7581_get_dev_from_sport(struct airoha_qdma_desc *desc,
  
  	*dev = 0;
  	switch (sport) {
@@ -114,7 +135,7 @@ Signed-off-by: dsanke <dsanke1997@gmail.com>
  		break;
  	case 0x2 ... 0x4:
  		*port = sport - 1;
-@@ -4419,8 +4424,10 @@ static int airoha_an7583_get_dev_from_sport(struct airoha_qdma_desc *desc,
+@@ -4419,8 +4427,10 @@ static int airoha_an7583_get_dev_from_sport(struct airoha_qdma_desc *desc,
  
  	*dev = 0;
  	switch (sport) {

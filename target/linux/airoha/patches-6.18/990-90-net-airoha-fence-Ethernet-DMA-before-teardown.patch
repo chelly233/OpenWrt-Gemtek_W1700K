@@ -120,7 +120,7 @@ Signed-off-by: HandSonic <8078023+handsonic@users.noreply.github.com>
  
  	airoha_qdma_wr(qdma, REG_TX_IRQ_BASE(id), dma_addr);
  	airoha_qdma_rmw(qdma, REG_TX_IRQ_CFG(id), TX_IRQ_DEPTH_MASK,
-@@ -1806,22 +1809,12 @@ static int airoha_qdma_init_tx(struct airoha_qdma *qdma)
+@@ -1806,23 +1809,13 @@ static int airoha_qdma_init_tx(struct airoha_qdma *qdma)
  	return 0;
  }
  
@@ -142,6 +142,7 @@ Signed-off-by: HandSonic <8078023+handsonic@users.noreply.github.com>
  		struct airoha_queue *q = &qdma->q_tx[i];
 -		u16 index = 0;
  		int j;
+ 		unsigned long flags;
  
  		if (!q->ndesc)
 @@ -1860,18 +1853,6 @@ static void airoha_qdma_tx_cleanup(struct airoha_qdma *qdma)
@@ -160,7 +161,7 @@ Signed-off-by: HandSonic <8078023+handsonic@users.noreply.github.com>
 -		airoha_qdma_rmw(qdma, REG_TX_DMA_IDX(i), TX_RING_DMA_IDX_MASK,
 -				FIELD_PREP(TX_RING_DMA_IDX_MASK, index));
 -
- 		spin_unlock_irq(&q->lock);
+ 		spin_unlock_irqrestore(&q->lock, flags);
  	}
  }
 @@ -1881,6 +1862,7 @@ static int airoha_qdma_init_hfwd_queues(struct airoha_qdma *qdma)

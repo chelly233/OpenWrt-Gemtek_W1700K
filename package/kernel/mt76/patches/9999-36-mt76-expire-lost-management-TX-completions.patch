@@ -54,7 +54,7 @@ diff --git a/tx.c b/tx.c
 index b3282712..2c79dde7 100644
 --- a/tx.c
 +++ b/tx.c
-@@ -1129,7 +1129,9 @@ int mt76_token_consume(struct mt76_dev *dev, struct mt76_txwi_cache **ptxwi)
+@@ -1129,7 +1129,12 @@ int mt76_token_consume(struct mt76_dev *dev, struct mt76_txwi_cache **ptxwi)
  	if (token >= dev->token_start) {
  		dev->token_count++;
  
@@ -63,9 +63,13 @@ index b3282712..2c79dde7 100644
 +		(*ptxwi)->consumed = jiffies;
 +		if ((*ptxwi)->mgmt_counted) {
  			struct mt76_phy *mphy = mt76_dev_phy(dev, (*ptxwi)->phy_idx);
- 			atomic_inc(&mphy->mgmt_tx_pending);
+-			atomic_inc(&mphy->mgmt_tx_pending);
++			if (mphy)
++				atomic_inc(&mphy->mgmt_tx_pending);
++			else
++				(*ptxwi)->mgmt_counted = false;
  		}
-@@ -1179,8 +1181,11 @@ mt76_token_release(struct mt76_dev *dev, int token, bool *wake)
+@@ -1179,8 +1184,11 @@ mt76_token_release(struct mt76_dev *dev, int token, bool *wake)
  	if (txwi) {
  		dev->token_count--;
  
@@ -75,10 +79,11 @@ index b3282712..2c79dde7 100644
  			struct mt76_phy *mphy = mt76_dev_phy(dev, txwi->phy_idx);
 +
 +			txwi->mgmt_counted = false;
- 			if (atomic_dec_and_test(&mphy->mgmt_tx_pending))
+-			if (atomic_dec_and_test(&mphy->mgmt_tx_pending))
++			if (mphy && atomic_dec_and_test(&mphy->mgmt_tx_pending))
  				wake_up(&dev->tx_wait);
  		}
-@@ -1203,6 +1208,43 @@ mt76_token_release(struct mt76_dev *dev, int token, bool *wake)
+@@ -1203,6 +1211,44 @@ mt76_token_release(struct mt76_dev *dev, int token, bool *wake)
  }
  EXPORT_SYMBOL_GPL(mt76_token_release);
  
@@ -114,9 +119,10 @@ index b3282712..2c79dde7 100644
 +	}
 +	spin_unlock_bh(&dev->token_lock);
 +
-+	dev_warn_ratelimited(dev->dev,
-+			     "band %u: %d management frame(s) got no TX completion; channel switches no longer wait for them\n",
-+			     phy->band_idx, n);
++	if (n)
++		dev_warn_ratelimited(dev->dev,
++				     "band %u: %d management frame(s) got no TX completion; channel switches no longer wait for them\n",
++				     phy->band_idx, n);
 +}
 +
  struct mt76_txwi_cache *
